@@ -1,0 +1,11 @@
+/build/
+/install/
+/log/
+__pycache__/
+*.py[cod]
+/.env
+/simple_stations*.json
+/sort_progress*.json
+/calibration_*/
+/remap_*/
+/captures/
