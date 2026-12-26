@@ -52,9 +52,17 @@ class DobotPublisher(Node):
         return True
 
     def timer_callback_alarms(self):
+        # DOBOT_FEEDBACK_TIMEOUT_V1
+        try:
+            self._poll_alarms()
+        except TimeoutError as exc:
+            self.get_logger().error(f"Dobot alarms poll timed out: {exc}. Skipped sample.")
+            return
+
+    def _poll_alarms(self):
         with suppress(ValueError, TypeError):
             alarms_array = bot.get_alarms_state()
-            # self.get_logger().info("Raw alarms:  {0}".format(alarms_array))
+            self.get_logger().info("Raw alarms:  {0}".format(alarms_array))
             if (self.RAIL_IN_USE == True) and (isinstance(alarms_array, float)):
                 self.timer_alarms.reset()
             if alarms_array == None:
@@ -74,6 +82,14 @@ class DobotPublisher(Node):
 
 
     def timer_callback(self):
+        # DOBOT_FEEDBACK_TIMEOUT_V1
+        try:
+            self._poll_pose()
+        except TimeoutError as exc:
+            self.get_logger().error(f"Dobot pose poll timed out: {exc}. Skipped sample.")
+            return
+
+    def _poll_pose(self):
 
         with suppress(ValueError, TypeError):
             [x, y, z, r, theta1, theta2, theta3, theta4] = bot.get_pose()

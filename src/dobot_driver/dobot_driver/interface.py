@@ -1,3 +1,9 @@
+# DOBOT_SERIAL_GUARD_V1
+import os
+import time
+import fcntl
+from contextlib import contextmanager
+from pathlib import Path
 import serial
 import threading
 import sys
@@ -9,39 +15,96 @@ class Interface:
         threading.Thread.__init__(self)
         self.lock = threading.Lock()
 
-        try:
-            self.serial = serial.Serial(
-                port=port,
-                baudrate=115200,
-                parity=serial.PARITY_NONE,
-                stopbits=serial.STOPBITS_ONE,
-                bytesize=serial.EIGHTBITS
-            )
-        except:
-            print("[WARN] Dobot Magician is not connected.")
-            sys.exit(1)
+        self._port = port
+        with self._transaction():
+            self.serial = serial.Serial(port=port, baudrate=115200,
+                parity=serial.PARITY_NONE, stopbits=serial.STOPBITS_ONE,
+                bytesize=serial.EIGHTBITS, timeout=0.02, write_timeout=0.25)
 
+    @contextmanager
+    def _transaction(self):
+        # One cooperating process at a time, including port initialization.
+        directory = Path.home()/'.cache'/'dobot_serial'
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        name = Path(os.path.realpath(self._port)).name + '.lock'
+        with self.lock, (directory/name).open('a') as guard:
+            limit = time.monotonic() + 1.0
+            while True:
+                try:
+                    fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= limit:
+                        raise TimeoutError('Dobot serial bus busy')
+                    time.sleep(0.002)
+            try:
+                yield
+            finally:
+                fcntl.flock(guard, fcntl.LOCK_UN)
+
+    def _write_once(self, message):
+        packet = message.package()
+        if self.serial.write(packet) != len(packet):
+            raise IOError('Short serial write. Command state unknown; do not retry.')
+
+    def _matched_frame(self, request):
+        # Ignore complete unrelated frames, including delayed write acknowledgments.
+        # Never retransmit a command. Missing data is a fault, never "no alarms".
+        end = time.monotonic() + 0.25
+        rejected = []
+        buf = bytearray()
+        while time.monotonic() < end:
+            chunk = self.serial.read(1)
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) == 1 and buf[0] != 170:
+                buf.clear()
+            if len(buf) == 2 and buf[1] != 170:
+                buf.clear()
+            if len(buf) < 3:
+                continue
+            size = buf[2]
+            if size < 2:
+                buf.clear()
+                continue
+            if len(buf) < size + 4:
+                continue
+            frame = bytes(buf)
+            buf.clear()
+            if not Message.verify_checksum(frame[3:-1], frame[-1]):
+                rejected.append('checksum')
+                continue
+            code, ctrl = frame[3:5]
+            if code != request.id or (ctrl & 1) != int(request.rw):
+                rejected.append((code, ctrl))
+                continue
+            if not request.rw and code in (10, 13, 20):
+                if ctrl != 0 or size != {10:34, 13:6, 20:18}[code]:
+                    rejected.append(('shape', code, ctrl, size))
+                    continue
+            if rejected:
+                print('Dobot discarded before ID', request.id, rejected[:6],
+                      file=sys.stderr, flush=True)
+            return frame
+        raise TimeoutError('No valid Dobot reply for ID %s; rejected %r' %
+                           (request.id, rejected[:6]))
 
     def send(self, message):
-        self.lock.acquire()
-        if self.serial.out_waiting != 0:
-            self.serial.reset_output_buffer()
-        self.serial.write(message.package())
-        self.serial.flush()
-        response = Message.read(self.serial)
-        self.lock.release()
-        if response is None:
-            pass
-        else: 
+        with self._transaction():
+            self._write_once(message)
+            frame = self._matched_frame(message)
+            # Preserve the supplied parser's supported read commands.
+            if message.rw or message.id not in (10, 13, 20):
+                return None
+            response = Message.parse(frame)
+            if response is None or response.id != message.id:
+                raise IOError('Invalid parsed reply')
             return response.params
 
     def send_only(self, message):
-        self.lock.acquire()
-        if self.serial.out_waiting != 0:
-            self.serial.reset_output_buffer()
-        self.serial.write(message.package())
-        self.serial.flush()
-        self.lock.release()
+        with self._transaction():
+            self._write_once(message)
 
     def connected(self):
         return self.serial.is_open
