@@ -1,4 +1,6 @@
 # Dobot Magician Colour Sorting
+<img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/7a37614d-429d-4ac8-bc00-b85c4bf64d7b" />
+
 
 A camera-guided robotic pick-and-place system developed using the **Dobot Magician robotic arm, ROS 2 Humble, OpenCV, and a suction-based end effector**.
 
