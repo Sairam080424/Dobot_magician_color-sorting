@@ -6,6 +6,8 @@ The project focuses on detecting coloured objects through a camera and performin
 
 The development includes computer vision, robot communication, ROS 2 integration, motion control, and physical hardware testing.
 
+The primary objective is to develop a reliable vision-based automation system that combines perception, planning, and robotic execution.
+
 ---
 
 ## 1. Physical Demonstration
